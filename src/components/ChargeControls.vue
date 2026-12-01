@@ -8,7 +8,7 @@ defineEmits<{ start: []; stop: [] }>()
     <h2>Force charge</h2>
     <p class="muted">
       Starts or stops charging immediately. If Peblar is configured, Start switches it to default
-      mode; Stop restores the previous mode.
+      mode; Stop sets pure solar with a 24/7 allow schedule.
     </p>
     <div class="actions">
       <button

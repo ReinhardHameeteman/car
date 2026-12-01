@@ -16,6 +16,12 @@ Vue.js PWA that plans cost-optimized charging for a Škoda Enyaq using:
 - Raise the charge limit above the default 80% when the trip needs more range (with a warning)
 - Installable on Android as a PWA
 
+## Screenshots
+
+| Status | Plan | Settings ||
+| --- | --- | --- | --- |
+| ![Status](docs/screenshots/status.png) | ![Plan](docs/screenshots/plan.png) | ![Settings](docs/screenshots/settings_car.png) | ![Settings](docs/screenshots/settings_charger.png) |
+
 ## Setup
 
 Requirements: Node.js 20+ on your PATH.

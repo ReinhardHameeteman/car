@@ -134,6 +134,8 @@ function optionalNumber(value: string): number | null {
           </template>
           <template v-else>
             Writes the schedule to Peblar (visible in the Peblar web app) and sets scheduled mode.
+            When the plan ends, Peblar switches to pure solar with a 24/7 allow schedule (firmware
+            workaround so solar can charge outside planned blocks).
           </template>
         </p>
       </div>

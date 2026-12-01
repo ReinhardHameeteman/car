@@ -210,6 +210,10 @@ function emptyDay(): PeblarScheduleSlot[] {
   return [{ CurrentLimit: 0, StartTime: 0 }]
 }
 
+function alwaysAllowDay(milliamps: number): PeblarScheduleSlot[] {
+  return [{ CurrentLimit: milliamps, StartTime: 0 }]
+}
+
 export function emptyWeekSchedule(): PeblarWeekSchedule {
   return {
     Monday: emptyDay(),
@@ -219,6 +223,23 @@ export function emptyWeekSchedule(): PeblarWeekSchedule {
     Friday: emptyDay(),
     Saturday: emptyDay(),
     Sunday: emptyDay(),
+  }
+}
+
+/**
+ * 24/7 allow-charge schedule. Needed after a plan ends: Peblar firmware only
+ * lets (smart) solar charge while a schedule block has a non-zero CurrentLimit.
+ */
+export function alwaysAllowWeekSchedule(chargePowerKw: number): PeblarWeekSchedule {
+  const milliamps = chargeCurrentMilliamps(chargePowerKw)
+  return {
+    Monday: alwaysAllowDay(milliamps),
+    Tuesday: alwaysAllowDay(milliamps),
+    Wednesday: alwaysAllowDay(milliamps),
+    Thursday: alwaysAllowDay(milliamps),
+    Friday: alwaysAllowDay(milliamps),
+    Saturday: alwaysAllowDay(milliamps),
+    Sunday: alwaysAllowDay(milliamps),
   }
 }
 
@@ -333,7 +354,12 @@ interface PendingRestore {
   previousMode: PeblarSmartChargingMode
   previousSchedule?: PeblarWeekSchedule | null
   restoreAt: string
+  /** Used when restoring to pure_solar + 24/7 allow schedule (firmware workaround). */
+  chargePowerKw?: number
 }
+
+/** After a plan/force window ends: 24/7 allow + pure solar (Peblar firmware workaround). */
+export const PEBLAR_POST_CHARGE_MODE: PeblarSmartChargingMode = 'pure_solar'
 
 function savePendingRestore(job: PendingRestore) {
   localStorage.setItem(RESTORE_KEY, JSON.stringify(job))
@@ -384,6 +410,7 @@ export async function preparePeblarForProfileCharging(
       previousMode: keepPrevious,
       previousSchedule: keepSchedule,
       restoreAt: laterRestoreAt,
+      chargePowerKw: settings.chargePowerKw,
     })
     schedulePeblarRestoreCheck()
     return { previousMode: keepPrevious, restoreAt: laterRestoreAt }
@@ -397,6 +424,7 @@ export async function preparePeblarForProfileCharging(
       password: settings.peblarPassword.trim(),
       apiToken: settings.peblarApiToken.trim(),
       restoreAt: restoreAt.toISOString(),
+      chargePowerKw: settings.chargePowerKw,
     }),
   })
   if (!response.ok) {
@@ -419,7 +447,7 @@ export async function restorePeblarNow(): Promise<{
       clearTimeout(restoreTimer)
       restoreTimer = null
     }
-    return { restored: true, previousMode: job.previousMode }
+    return { restored: true, previousMode: PEBLAR_POST_CHARGE_MODE }
   }
 
   const response = await fetch('/api/peblar/restore-now', { method: 'POST' })
@@ -431,7 +459,10 @@ export async function restorePeblarNow(): Promise<{
     previousMode?: PeblarSmartChargingMode
     reason?: string
   }
-  return { restored: Boolean(body.restored), previousMode: body.previousMode }
+  return {
+    restored: Boolean(body.restored),
+    previousMode: body.previousMode ?? PEBLAR_POST_CHARGE_MODE,
+  }
 }
 
 /** Write optimized windows to Peblar schedule, enable scheduled mode, restore later. */
@@ -452,6 +483,7 @@ export async function applyPeblarSchedule(
       previousMode,
       previousSchedule,
       restoreAt: restoreAt.toISOString(),
+      chargePowerKw: settings.chargePowerKw,
     })
     schedulePeblarRestoreCheck()
     return { previousMode, restoreAt: restoreAt.toISOString() }
@@ -465,6 +497,7 @@ export async function applyPeblarSchedule(
       password: settings.peblarPassword.trim(),
       apiToken: settings.peblarApiToken.trim(),
       restoreAt: restoreAt.toISOString(),
+      chargePowerKw: settings.chargePowerKw,
       schedule,
     }),
   })
@@ -494,21 +527,22 @@ export async function getPeblarRestoreStatus(): Promise<{
 
 async function restoreNative(job: PendingRestore): Promise<void> {
   const cookie = await peblarLogin(job.host, job.password)
-  if (job.previousSchedule) {
-    await peblarRequest(
-      job.host,
-      cookie,
-      'POST',
-      '/api/v1/config/scheduledcharging/schedules',
-      job.previousSchedule,
-    )
-  }
+  // Firmware workaround: solar modes only charge during a non-zero schedule block.
+  // After planned charging ends, leave 24/7 allow + pure solar instead of the prior mode.
+  const schedule = alwaysAllowWeekSchedule(job.chargePowerKw ?? 11)
+  await peblarRequest(
+    job.host,
+    cookie,
+    'POST',
+    '/api/v1/config/scheduledcharging/schedules',
+    schedule,
+  )
   await peblarRequest(
     job.host,
     cookie,
     'PATCH',
     '/api/v1/config/user',
-    patchBodyForMode(job.previousMode),
+    patchBodyForMode(PEBLAR_POST_CHARGE_MODE),
   )
 }
 

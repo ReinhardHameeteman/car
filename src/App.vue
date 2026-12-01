@@ -65,7 +65,7 @@ onMounted(() => {
 
   void runDuePeblarRestore()
     .then((restored) => {
-      if (restored) notice.value = 'Peblar charging mode restored.'
+      if (restored) notice.value = 'Peblar restored to pure solar + 24/7 allow schedule.'
     })
     .catch(() => {
       /* retry next launch */
@@ -166,8 +166,8 @@ async function onStop() {
     if (isPeblarConfigured(settings)) {
       try {
         const restored = await restorePeblarNow()
-        if (restored.restored && restored.previousMode && restored.previousMode !== 'default') {
-          peblarNote = ` · Peblar restored to ${restored.previousMode}`
+        if (restored.restored) {
+          peblarNote = ' · Peblar → pure solar + 24/7 allow'
         }
       } catch (e) {
         peblarNote = ` · Peblar restore: ${formatErr(e)}`
@@ -286,10 +286,10 @@ async function onApply() {
       }
 
       // Peblar-only — no Škoda calls (profile/rate-limit issues must not block apply).
-      const peblar = await applyPeblarSchedule({ ...settings }, plan.value.windows, restoreAt)
+      await applyPeblarSchedule({ ...settings }, plan.value.windows, restoreAt)
       notice.value =
         `Peblar schedule applied · target ${plan.value.targetSocPercent}% · ` +
-        `restore ${peblar.previousMode} after ${restoreAt.toLocaleString()}`
+        `after ${restoreAt.toLocaleString()} → pure solar + 24/7 allow`
     } else {
       if (!vehicle.value) await refresh()
       const profile = selectedProfile()
@@ -335,8 +335,8 @@ async function onApply() {
           const peblar = await preparePeblarForProfileCharging({ ...settings }, restoreAt)
           peblarNote =
             peblar.previousMode === 'default'
-              ? ' · Peblar already in default mode'
-              : ` · Peblar ${peblar.previousMode} → default until ${restoreAt.toLocaleString()}`
+              ? ` · Peblar default · after ${restoreAt.toLocaleString()} → pure solar + 24/7`
+              : ` · Peblar ${peblar.previousMode} → default · after ${restoreAt.toLocaleString()} → pure solar + 24/7`
         } catch (e) {
           peblarNote = ` · Peblar: ${formatErr(e)}`
         }
