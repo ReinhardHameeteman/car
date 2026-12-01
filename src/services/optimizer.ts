@@ -16,7 +16,7 @@ function clamp(n: number, min: number, max: number) {
 /** Skoda typically accepts SOC targets in steps of 10 between 50 and 100. */
 export function roundSocTarget(percent: number): number {
   const stepped = Math.ceil(percent / 10) * 10
-  return clamp(stepped, 50, 100)
+  return clamp(stepped, 20, 100)
 }
 
 function formatHm(date: Date): string {

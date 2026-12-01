@@ -236,3 +236,37 @@ export async function setSchedule(host, password, schedule) {
   await peblarRequest(host, cookie, 'POST', '/api/v1/config/scheduledcharging/schedules', schedule)
   return schedule
 }
+
+/**
+ * Home charge power (kW) → schedule CurrentLimit in milliamps.
+ * @param {number} chargePowerKw
+ */
+export function chargeCurrentMilliamps(chargePowerKw) {
+  const kw = Number(chargePowerKw)
+  const safeKw = Number.isFinite(kw) && kw > 0 ? kw : 11
+  const phases = safeKw >= 7 ? 3 : 1
+  const amps = Math.max(6, Math.min(32, Math.round((safeKw * 1000) / (230 * phases))))
+  return amps * 1000
+}
+
+/**
+ * 24/7 allow-charge week. Peblar firmware only lets solar charge while a
+ * schedule block has a non-zero CurrentLimit.
+ * @param {number} chargePowerKw
+ */
+export function alwaysAllowWeekSchedule(chargePowerKw) {
+  const milliamps = chargeCurrentMilliamps(chargePowerKw)
+  const day = () => [{ CurrentLimit: milliamps, StartTime: 0 }]
+  return {
+    Monday: day(),
+    Tuesday: day(),
+    Wednesday: day(),
+    Thursday: day(),
+    Friday: day(),
+    Saturday: day(),
+    Sunday: day(),
+  }
+}
+
+/** Mode used after a planned/force charge window ends (firmware workaround). */
+export const PEBLAR_POST_CHARGE_MODE = /** @type {const} */ ('pure_solar')

@@ -82,11 +82,19 @@ export async function fetchSolarForecast(
     }),
   })
 
+  const raw = await response.text()
   if (!response.ok) {
-    throw new Error(`jeroen.nl MCP ${response.status}: ${await response.text()}`)
+    throw new Error(`jeroen.nl MCP ${response.status}: ${raw.slice(0, 200)}`)
   }
 
-  const payload = (await response.json()) as McpCallResult
+  let payload: McpCallResult
+  try {
+    payload = JSON.parse(raw) as McpCallResult
+  } catch {
+    throw new Error(
+      `jeroen.nl MCP returned non-JSON (is the API proxy running?). ${raw.slice(0, 120)}`,
+    )
+  }
   if (payload.error) {
     throw new Error(payload.error.message ?? `jeroen.nl MCP error ${payload.error.code}`)
   }

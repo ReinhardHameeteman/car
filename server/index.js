@@ -4,9 +4,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  alwaysAllowWeekSchedule,
   getSchedule,
   getSmartChargingMode,
   PEBLAR_MODES,
+  PEBLAR_POST_CHARGE_MODE,
   setSchedule,
   setSmartChargingMode,
   verifyApiToken,
@@ -19,7 +21,6 @@ const restoreFile = path.join(root, 'data', 'peblar-restore.json')
 const port = Number(process.env.PORT || 8787)
 
 const app = express()
-app.use(express.json({ limit: '256kb' }))
 
 app.use((req, res, next) => {
   res.setHeader('Access-Control-Allow-Origin', '*')
@@ -35,6 +36,8 @@ app.use((req, res, next) => {
   next()
 })
 
+// Proxies must run before express.json() — bodyParser consumes the stream and
+// leaves POST bodies empty (jeroen MCP / Skoda commands then get HTML error pages).
 app.use(
   '/api/skoda',
   createProxyMiddleware({
@@ -65,10 +68,14 @@ app.use(
     target: 'https://jeroen.nl',
     changeOrigin: true,
     pathRewrite: { '^/api/jeroen': '' },
+    timeout: 30_000,
+    proxyTimeout: 30_000,
   }),
 )
 
-/** @type {{ host: string, password: string, previousMode: string, previousSchedule?: unknown, restoreAt: string, timer?: NodeJS.Timeout } | null} */
+app.use(express.json({ limit: '256kb' }))
+
+/** @type {{ host: string, password: string, previousMode: string, previousSchedule?: unknown, restoreAt: string, chargePowerKw?: number, timer?: NodeJS.Timeout } | null} */
 let pendingRestore = null
 
 function ensureDataDir() {
@@ -86,6 +93,7 @@ function loadPendingFromDisk() {
       previousMode: raw.previousMode,
       previousSchedule: raw.previousSchedule ?? null,
       restoreAt: raw.restoreAt,
+      chargePowerKw: typeof raw.chargePowerKw === 'number' ? raw.chargePowerKw : 11,
     }
     schedulePendingRestore()
   } catch (err) {
@@ -99,10 +107,15 @@ function persistPending() {
     if (fs.existsSync(restoreFile)) fs.unlinkSync(restoreFile)
     return
   }
-  const { host, password, previousMode, previousSchedule, restoreAt } = pendingRestore
+  const { host, password, previousMode, previousSchedule, restoreAt, chargePowerKw } =
+    pendingRestore
   fs.writeFileSync(
     restoreFile,
-    JSON.stringify({ host, password, previousMode, previousSchedule, restoreAt }, null, 2),
+    JSON.stringify(
+      { host, password, previousMode, previousSchedule, restoreAt, chargePowerKw },
+      null,
+      2,
+    ),
     'utf8',
   )
 }
@@ -113,11 +126,10 @@ async function runRestore() {
   pendingRestore = null
   persistPending()
   try {
-    if (job.previousSchedule) {
-      await setSchedule(job.host, job.password, job.previousSchedule)
-    }
-    await setSmartChargingMode(job.host, job.password, /** @type {any} */ (job.previousMode))
-    console.log(`Peblar mode restored to ${job.previousMode}`)
+    // Firmware workaround: solar only charges during a non-zero schedule block.
+    await setSchedule(job.host, job.password, alwaysAllowWeekSchedule(job.chargePowerKw ?? 11))
+    await setSmartChargingMode(job.host, job.password, PEBLAR_POST_CHARGE_MODE)
+    console.log(`Peblar restored to ${PEBLAR_POST_CHARGE_MODE} with 24/7 allow schedule`)
   } catch (err) {
     console.error('Peblar restore failed:', err)
     // Keep a failed job so the client can retry.
@@ -137,7 +149,9 @@ function schedulePendingRestore() {
   pendingRestore.timer = setTimeout(() => {
     void runRestore()
   }, delay)
-  console.log(`Peblar restore to ${pendingRestore.previousMode} scheduled at ${pendingRestore.restoreAt}`)
+  console.log(
+    `Peblar restore to ${PEBLAR_POST_CHARGE_MODE} (24/7) scheduled at ${pendingRestore.restoreAt}`,
+  )
 }
 
 function peblarCreds(req) {
@@ -214,6 +228,7 @@ app.post('/api/peblar/prepare', async (req, res) => {
       }
     }
 
+    const chargePowerKw = Number(req.body?.chargePowerKw)
     const previousMode = await getSmartChargingMode(host, password)
     if (previousMode !== 'default') {
       await setSmartChargingMode(host, password, 'default')
@@ -244,6 +259,7 @@ app.post('/api/peblar/prepare', async (req, res) => {
       previousMode: keepPrevious,
       previousSchedule: keepSchedule,
       restoreAt: laterRestoreAt,
+      chargePowerKw: Number.isFinite(chargePowerKw) && chargePowerKw > 0 ? chargePowerKw : 11,
     }
     persistPending()
     schedulePendingRestore()
@@ -281,13 +297,21 @@ app.post('/api/peblar/apply-schedule', async (req, res) => {
       }
     }
 
+    const chargePowerKw = Number(req.body?.chargePowerKw)
     const previousMode = await getSmartChargingMode(host, password)
     const previousSchedule = await getSchedule(host, password)
     await setSchedule(host, password, schedule)
     await setSmartChargingMode(host, password, 'scheduled')
 
     if (pendingRestore?.timer) clearTimeout(pendingRestore.timer)
-    pendingRestore = { host, password, previousMode, previousSchedule, restoreAt }
+    pendingRestore = {
+      host,
+      password,
+      previousMode,
+      previousSchedule,
+      restoreAt,
+      chargePowerKw: Number.isFinite(chargePowerKw) && chargePowerKw > 0 ? chargePowerKw : 11,
+    }
     persistPending()
     schedulePendingRestore()
 
@@ -318,9 +342,8 @@ app.post('/api/peblar/restore-now', async (_req, res) => {
       res.json({ restored: false, reason: 'No pending restore.' })
       return
     }
-    const previousMode = pendingRestore.previousMode
     await runRestore()
-    res.json({ restored: !pendingRestore, previousMode })
+    res.json({ restored: !pendingRestore, previousMode: PEBLAR_POST_CHARGE_MODE })
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : String(err) })
   }
